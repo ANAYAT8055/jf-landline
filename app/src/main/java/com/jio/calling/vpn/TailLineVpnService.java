@@ -322,10 +322,10 @@ public class TailLineVpnService extends VpnService implements StateCallback {
     }
 
     @Override
-    public void onRevoked() {
+    public void onRevoke() {
         Log.w(TAG, "VPN permission revoked by system/user");
         stopTunnel(false);
-        super.onRevoked();
+        super.onRevoke();
     }
 
     @Override
