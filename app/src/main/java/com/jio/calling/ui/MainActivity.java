@@ -1,16 +1,22 @@
 package com.jio.calling.ui;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -21,9 +27,7 @@ import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import java.util.ArrayList;
-import java.util.List;
-
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.jio.calling.R;
 import com.jio.calling.gateway.GatewayAuthManager;
 import com.jio.calling.model.JioAccount;
@@ -33,6 +37,10 @@ import com.jio.calling.sip.JioRegistrationListener;
 import com.jio.calling.sip.JioSipManager;
 import com.jio.calling.telecom.JioTelecomManager;
 import com.jio.calling.util.AppPreferences;
+import com.jio.calling.vpn.TailLineVpnService;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Main dashboard & configuration hub for TailLine.
@@ -40,6 +48,7 @@ import com.jio.calling.util.AppPreferences;
 public class MainActivity extends AppCompatActivity implements JioRegistrationListener {
     private static final String TAG = "MainActivity";
     private static final int REQUEST_PERMISSIONS_CODE = 101;
+    private static final int REQUEST_VPN_PERMISSION = 102;
 
     // Header Status Pill
     private LinearLayout llStatusPill;
@@ -59,6 +68,8 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     private SwitchCompat switchTailscale;
     private TextView tvTailscaleStatus;
     private Button btnTailscaleSetup;
+    private boolean updatingTailscaleSwitch = false;
+    private BroadcastReceiver vpnStatusReceiver;
 
     // Call Interception & Routing
     private SwitchCompat switchIntercept;
@@ -102,7 +113,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         initViews();
         setupManagers();
         setupListeners();
-
+        registerVpnStatusReceiver();
         checkAndRequestPermissions();
 
         Intent serviceIntent = new Intent(this, JioSipService.class);
@@ -110,6 +121,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         ContextCompat.startForegroundService(this, serviceIntent);
 
         updateAccountDisplay();
+        syncTailscaleUi();
     }
 
     private void checkAndRequestPermissions() {
@@ -148,10 +160,22 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQUEST_PERMISSIONS_CODE) {
-            Log.i(TAG, "Permissions updated by user.");
             if (JioTelecomManager.isSupported() && AppPreferences.isTelecomEnabled(this)) {
                 JioTelecomManager.registerPhoneAccount(this);
                 updateTelecomStatusText();
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_VPN_PERMISSION) {
+            if (resultCode == RESULT_OK) {
+                startTailLineVpn();
+            } else {
+                setTailscaleSwitchSilently(false);
+                Toast.makeText(this, "VPN permission denied", Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -202,17 +226,22 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     }
 
     private void setupListeners() {
-        // --- Remote Tunnel (Phase 3 Tailscale hook) ---
+        // --- Embedded Tailscale Tunnel ---
         switchTailscale.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (updatingTailscaleSwitch) return;
             if (isChecked) {
-                switchTailscale.setChecked(false);
-                Toast.makeText(this, "Embedded Tailscale engine coming in Phase 3", Toast.LENGTH_SHORT).show();
+                Intent vpnIntent = VpnService.prepare(this);
+                if (vpnIntent != null) {
+                    startActivityForResult(vpnIntent, REQUEST_VPN_PERMISSION);
+                } else {
+                    startTailLineVpn();
+                }
+            } else {
+                stopTailLineVpn(false);
             }
         });
 
-        btnTailscaleSetup.setOnClickListener(v ->
-                Toast.makeText(this, "Tailnet auth key setup will be enabled in Phase 3", Toast.LENGTH_SHORT).show()
-        );
+        btnTailscaleSetup.setOnClickListener(v -> showTailscaleSetupDialog());
 
         // --- Stock Dialer Interception ---
         boolean isInterceptEnabled = AppPreferences.isCallInterceptionEnabled(this);
@@ -295,6 +324,105 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         });
     }
 
+    private void showTailscaleSetupDialog() {
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        EditText etAuthKey = new EditText(this);
+        etAuthKey.setHint("Auth Key (tskey-auth-... or leave blank for browser login)");
+        etAuthKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        etAuthKey.setText(AppPreferences.getTailscaleAuthKey(this));
+        container.addView(etAuthKey);
+
+        EditText etSubnets = new EditText(this);
+        etSubnets.setHint("Home Subnets (e.g. 192.168.31.0/24,192.168.29.0/24)");
+        etSubnets.setText(AppPreferences.getTailscaleSubnets(this));
+        container.addView(etSubnets);
+
+        EditText etHostname = new EditText(this);
+        etHostname.setHint("Tailnet Device Name (e.g. tailline-android)");
+        etHostname.setText(AppPreferences.getTailscaleHostname(this));
+        container.addView(etHostname);
+
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Tailscale Tunnel Config")
+                .setView(container)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    AppPreferences.setTailscaleAuthKey(this, etAuthKey.getText().toString());
+                    AppPreferences.setTailscaleSubnets(this, etSubnets.getText().toString());
+                    AppPreferences.setTailscaleHostname(this, etHostname.getText().toString());
+                    Toast.makeText(this, "Tailscale settings saved", Toast.LENGTH_SHORT).show();
+                    if (TailLineVpnService.isRunning()) {
+                        startTailLineVpn();
+                    }
+                })
+                .setNeutralButton("Reset / Logout", (dialog, which) -> {
+                    AppPreferences.setTailscaleAuthKey(this, "");
+                    stopTailLineVpn(true);
+                    Toast.makeText(this, "Tailscale state cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void startTailLineVpn() {
+        Intent intent = new Intent(this, TailLineVpnService.class);
+        intent.setAction(TailLineVpnService.ACTION_START);
+        ContextCompat.startForegroundService(this, intent);
+        setTailscaleSwitchSilently(true);
+        tvTailscaleStatus.setText("Connecting to Tailnet...");
+    }
+
+    private void stopTailLineVpn(boolean logout) {
+        Intent intent = new Intent(this, TailLineVpnService.class);
+        intent.setAction(logout ? TailLineVpnService.ACTION_LOGOUT : TailLineVpnService.ACTION_STOP);
+        startService(intent);
+        setTailscaleSwitchSilently(false);
+    }
+
+    private void setTailscaleSwitchSilently(boolean checked) {
+        updatingTailscaleSwitch = true;
+        switchTailscale.setChecked(checked);
+        updatingTailscaleSwitch = false;
+    }
+
+    private void syncTailscaleUi() {
+        setTailscaleSwitchSilently(TailLineVpnService.isRunning());
+        tvTailscaleStatus.setText(TailLineVpnService.getCurrentDetail());
+    }
+
+    private void registerVpnStatusReceiver() {
+        vpnStatusReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                boolean isRunning = intent.getBooleanExtra(TailLineVpnService.EXTRA_RUNNING, false);
+                String detail = intent.getStringExtra(TailLineVpnService.EXTRA_DETAIL);
+                String authUrl = intent.getStringExtra(TailLineVpnService.EXTRA_AUTH_URL);
+
+                setTailscaleSwitchSilently(isRunning);
+                if (detail != null && !detail.isEmpty()) {
+                    tvTailscaleStatus.setText(detail);
+                }
+                if (authUrl != null && !authUrl.isEmpty()) {
+                    try {
+                        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl));
+                        startActivity(browser);
+                    } catch (Exception e) {
+                        Log.w(TAG, "Could not open Tailscale login URL: " + e.getMessage());
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(TailLineVpnService.ACTION_VPN_STATUS);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(vpnStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(vpnStatusReceiver, filter);
+        }
+    }
+
     private void updateInterceptStatusText(boolean isEnabled) {
         if (isEnabled) {
             tvInterceptStatus.setText("Active: Calls placed in phone dialer will route via TailLine");
@@ -361,7 +489,9 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         if (authManager != null) {
             String ip = (sipManager != null) ? sipManager.getLocalWifiIpAddress() : "";
             if (ip == null || ip.isEmpty()) {
-                ip = "192.168.31.X";
+                ip = TailLineVpnService.getCurrentIp().isEmpty()
+                        ? "192.168.31.X"
+                        : TailLineVpnService.getCurrentIp();
             }
             tvGatewayInfo.setText("Companion Gateway: " + ip + ":8088");
             tvGatewayPin.setText("PIN: " + authManager.getPin());
@@ -382,6 +512,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     protected void onResume() {
         super.onResume();
         updateAccountDisplay();
+        syncTailscaleUi();
     }
 
     @Override
@@ -428,6 +559,11 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (vpnStatusReceiver != null) {
+            try {
+                unregisterReceiver(vpnStatusReceiver);
+            } catch (Exception ignored) {}
+        }
         if (sipManager != null) {
             sipManager.removeRegistrationListener(this);
         }

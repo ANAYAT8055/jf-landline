@@ -54,6 +54,7 @@ public class JioSipService extends Service implements JioRegistrationListener, J
     public static final String ACTION_HANGUP_CALL = "com.jio.calling.action.HANGUP_CALL";
     public static final String ACTION_ANSWER_CALL = "com.jio.calling.action.ANSWER_CALL";
     public static final String ACTION_SWITCH_WIFI = "com.jio.calling.action.SWITCH_WIFI";
+    public static final String ACTION_TUNNEL_STATE_CHANGED = "com.jio.calling.action.TUNNEL_STATE_CHANGED";
     public static final String EXTRA_PHONE_NUMBER = "extra_phone_number";
     public static final String EXTRA_SSID = "extra_ssid";
     private static final String ACTION_KEEPALIVE_ALARM = "com.jio.calling.action.KEEPALIVE_ALARM";
@@ -137,6 +138,13 @@ public class JioSipService extends Service implements JioRegistrationListener, J
             } else if (ACTION_ANSWER_CALL.equals(action)) {
                 Log.i(TAG, "ACTION_ANSWER_CALL received");
                 sipManager.answerCall();
+                return START_STICKY;
+            } else if (ACTION_TUNNEL_STATE_CHANGED.equals(action)) {
+                Log.i(TAG, "ACTION_TUNNEL_STATE_CHANGED received; refreshing SIP transport");
+                if (sipManager != null) {
+                    sipManager.handleNetworkChange();
+                }
+                new Thread(this::loadOrDiscoverAccount).start();
                 return START_STICKY;
             } else if ("com.jio.calling.TEST_INCOMING".equals(action)) {
                 String number = intent.getStringExtra("REMOTE_NUMBER");

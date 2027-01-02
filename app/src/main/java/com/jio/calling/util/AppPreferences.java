@@ -5,11 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Build;
 
 /**
- * Manages user configurations and toggles for Jio Landline:
- * - Stock dialer call interception (enabled by default on < Android 6, disabled by default on Android 6+)
- * - Android Telecom calling account registration (Android 6.0+)
- * - In-call UI mode (System in-call UI vs App overlay)
- * - Emergency number safety bypass
+ * Manages user configurations and toggles for TailLine.
  */
 public class AppPreferences {
     private static final String PREF_NAME = "jio_calling_config";
@@ -18,17 +14,18 @@ public class AppPreferences {
     private static final String KEY_TELECOM_ENABLED = "telecom_account_enabled";
     private static final String KEY_USE_TELECOM_UI = "use_telecom_system_ui";
     private static final String KEY_EXCLUDE_EMERGENCY = "exclude_emergency_numbers";
+    private static final String KEY_TARGET_WIFI_SSID = "target_wifi_ssid";
+
+    // Embedded Tailscale preferences
+    private static final String KEY_TS_AUTH_KEY = "tailscale_auth_key";
+    private static final String KEY_TS_SUBNETS = "tailscale_subnets";
+    private static final String KEY_TS_HOSTNAME = "tailscale_hostname";
+    private static final String KEY_TS_ENABLED = "tailscale_enabled";
 
     private static SharedPreferences getPrefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
     }
 
-    /**
-     * Whether outgoing calls dialed from the stock phone dialer should be intercepted.
-     * Default:
-     * - Android < 6.0: true (Telecom Calling Accounts do not exist, so interception is the primary routing method)
-     * - Android >= 6.0: false (Android Telecom Manager / Calling Account handles routing natively)
-     */
     public static boolean isCallInterceptionEnabled(Context context) {
         boolean defaultIntercept = Build.VERSION.SDK_INT < Build.VERSION_CODES.M;
         return getPrefs(context).getBoolean(KEY_INTERCEPT_CALLS, defaultIntercept);
@@ -38,10 +35,6 @@ public class AppPreferences {
         getPrefs(context).edit().putBoolean(KEY_INTERCEPT_CALLS, enabled).apply();
     }
 
-    /**
-     * Whether to register a PhoneAccount with Android's TelecomManager (Android 6.0+).
-     * Default: true on API 23+, false on older versions.
-     */
     public static boolean isTelecomEnabled(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return false;
@@ -53,10 +46,6 @@ public class AppPreferences {
         getPrefs(context).edit().putBoolean(KEY_TELECOM_ENABLED, enabled).apply();
     }
 
-    /**
-     * Whether to route calls through Android Telecom system in-call UI instead of app's custom UI.
-     * Default: true on API 23+, false on older versions.
-     */
     public static boolean isUseTelecomUiEnabled(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return false;
@@ -68,10 +57,6 @@ public class AppPreferences {
         getPrefs(context).edit().putBoolean(KEY_USE_TELECOM_UI, enabled).apply();
     }
 
-    /**
-     * Whether emergency numbers (100, 101, 102, 108, 112, 911) should strictly bypass interception.
-     * Default: true
-     */
     public static boolean isEmergencyExclusionEnabled(Context context) {
         return getPrefs(context).getBoolean(KEY_EXCLUDE_EMERGENCY, true);
     }
@@ -80,17 +65,49 @@ public class AppPreferences {
         getPrefs(context).edit().putBoolean(KEY_EXCLUDE_EMERGENCY, enabled).apply();
     }
 
-    private static final String KEY_TARGET_WIFI_SSID = "target_wifi_ssid";
-
-    /**
-     * User-configured preferred home JioFiber Wi-Fi SSID.
-     * If empty, the app scans configured networks for any known JioFiber network.
-     */
     public static String getTargetWifiSsid(Context context) {
         return getPrefs(context).getString(KEY_TARGET_WIFI_SSID, "");
     }
 
     public static void setTargetWifiSsid(Context context, String ssid) {
         getPrefs(context).edit().putString(KEY_TARGET_WIFI_SSID, ssid != null ? ssid : "").apply();
+    }
+
+    public static String getTailscaleAuthKey(Context context) {
+        return getPrefs(context).getString(KEY_TS_AUTH_KEY, "");
+    }
+
+    public static void setTailscaleAuthKey(Context context, String key) {
+        getPrefs(context).edit().putString(KEY_TS_AUTH_KEY, key != null ? key.trim() : "").apply();
+    }
+
+    public static String getTailscaleSubnets(Context context) {
+        return getPrefs(context).getString(KEY_TS_SUBNETS, "192.168.31.0/24,192.168.29.0/24");
+    }
+
+    public static void setTailscaleSubnets(Context context, String subnets) {
+        String val = (subnets != null && !subnets.trim().isEmpty())
+                ? subnets.trim()
+                : "192.168.31.0/24,192.168.29.0/24";
+        getPrefs(context).edit().putString(KEY_TS_SUBNETS, val).apply();
+    }
+
+    public static String getTailscaleHostname(Context context) {
+        return getPrefs(context).getString(KEY_TS_HOSTNAME, "tailline-android");
+    }
+
+    public static void setTailscaleHostname(Context context, String hostname) {
+        String val = (hostname != null && !hostname.trim().isEmpty())
+                ? hostname.trim()
+                : "tailline-android";
+        getPrefs(context).edit().putString(KEY_TS_HOSTNAME, val).apply();
+    }
+
+    public static boolean isTailscaleEnabled(Context context) {
+        return getPrefs(context).getBoolean(KEY_TS_ENABLED, false);
+    }
+
+    public static void setTailscaleEnabled(Context context, boolean enabled) {
+        getPrefs(context).edit().putBoolean(KEY_TS_ENABLED, enabled).apply();
     }
 }
