@@ -114,15 +114,18 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         setupManagers();
         setupListeners();
         registerVpnStatusReceiver();
-        checkAndRequestPermissions();
 
-        startServicesInOrder();
+        // Start foreground services immediately only if runtime permissions are already granted;
+        // otherwise wait for onRequestPermissionsResult() and auto-start right after.
+        if (checkAndRequestPermissions()) {
+            startServicesInOrder();
+        }
 
         updateAccountDisplay();
         syncTailscaleUi();
     }
 
-    private void checkAndRequestPermissions() {
+    private boolean checkAndRequestPermissions() {
         List<String> permissions = new ArrayList<>();
         permissions.add(Manifest.permission.RECORD_AUDIO);
         permissions.add(Manifest.permission.READ_PHONE_STATE);
@@ -151,7 +154,9 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
                     this,
                     permissionsToRequest.toArray(new String[0]),
                     REQUEST_PERMISSIONS_CODE);
+            return false;
         }
+        return true;
     }
 
     @Override
@@ -162,6 +167,9 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
                 JioTelecomManager.registerPhoneAccount(this);
                 updateTelecomStatusText();
             }
+            startServicesInOrder();
+            updateAccountDisplay();
+            syncTailscaleUi();
         }
     }
 
@@ -308,9 +316,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         btnRefresh.setOnClickListener(v -> {
             Toast.makeText(this, "Re-discovering router & credentials...", Toast.LENGTH_SHORT).show();
             JioAccountStorage.clear(this);
-            Intent refreshIntent = new Intent(this, JioSipService.class);
-            refreshIntent.setAction(JioSipService.ACTION_START);
-            ContextCompat.startForegroundService(this, refreshIntent);
+            startSipService();
         });
 
         // --- Companion PIN Management ---
@@ -398,9 +404,13 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     }
 
     private void startSipService() {
-        Intent serviceIntent = new Intent(this, JioSipService.class);
-        serviceIntent.setAction(JioSipService.ACTION_START);
-        ContextCompat.startForegroundService(this, serviceIntent);
+        try {
+            Intent serviceIntent = new Intent(this, JioSipService.class);
+            serviceIntent.setAction(JioSipService.ACTION_START);
+            ContextCompat.startForegroundService(this, serviceIntent);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to start JioSipService: " + e.getMessage(), e);
+        }
     }
 
     private void startTailLineVpn(boolean forceRestart) {

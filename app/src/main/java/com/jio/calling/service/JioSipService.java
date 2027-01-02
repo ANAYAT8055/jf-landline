@@ -76,7 +76,7 @@ public class JioSipService extends Service implements JioRegistrationListener, J
         Log.i(TAG, "Creating JioSipService");
 
         createNotificationChannel();
-        startForeground(NOTIFICATION_ID, buildNotification("Starting TailLine..."));
+        safeStartForeground(NOTIFICATION_ID, buildNotification("Starting TailLine..."));
 
         initLocks();
         acquireWifiLockIfConnected();
@@ -566,23 +566,26 @@ public class JioSipService extends Service implements JioRegistrationListener, J
 
     private void safeStartForeground(int id, Notification notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                int type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
-                if (Build.VERSION.SDK_INT >= 34) { // Android 14+
-                    if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
-                            == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        type |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                    }
+            int type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
+            if (Build.VERSION.SDK_INT >= 34) {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    type |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 }
+            }
+            try {
                 startForeground(id, notification, type);
                 return;
             } catch (Exception e) {
-                Log.w(TAG, "Could not startForeground with full types, retrying PHONE_CALL only: " + e.getMessage());
+                Log.w(TAG, "startForeground failed with type=" + type + ", retrying PHONE_CALL only: " + e.getMessage());
                 try {
                     startForeground(id, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL);
                     return;
                 } catch (Exception e2) {
-                    Log.w(TAG, "Could not startForeground with PHONE_CALL type: " + e2.getMessage());
+                    Log.e(TAG, "startForeground failed with PHONE_CALL type: " + e2.getMessage());
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        return;
+                    }
                 }
             }
         }
