@@ -112,13 +112,13 @@ public class JioTelecomManager {
                 JioAccount account = JioAccountStorage.load(context);
                 String number = (account != null && account.getMsisdn() != null && !account.getMsisdn().isEmpty())
                         ? account.getMsisdn()
-                        : "Jio Landline";
+                        : "TailLine";
 
-                PhoneAccount.Builder builder = PhoneAccount.builder(handle, "Jio Landline (" + number + ")")
+                PhoneAccount.Builder builder = PhoneAccount.builder(handle, "TailLine (" + number + ")")
                         .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)
                         .setAddress(Uri.fromParts("tel", number, null))
                         .setSubscriptionAddress(Uri.fromParts("tel", number, null))
-                        .setShortDescription("JioFiber VoIP Landline")
+                        .setShortDescription("TailLine VoIP Landline")
                         .addSupportedUriScheme("tel")
                         .addSupportedUriScheme("sip");
 

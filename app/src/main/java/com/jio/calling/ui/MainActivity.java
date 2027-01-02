@@ -13,8 +13,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,16 +35,11 @@ import com.jio.calling.telecom.JioTelecomManager;
 import com.jio.calling.util.AppPreferences;
 
 /**
- * Main dashboard & configuration hub for Jio Landline.
- * Provides controls for:
- * - Real-time SIP registration & line status
- * - Stock dialer call interception toggle
- * - Android Telecom Calling Accounts integration & configuration
- * - Remote companion gateway pairing PIN & status
- * - Device and network diagnostics
+ * Main dashboard & configuration hub for TailLine.
  */
 public class MainActivity extends AppCompatActivity implements JioRegistrationListener {
     private static final String TAG = "MainActivity";
+    private static final int REQUEST_PERMISSIONS_CODE = 101;
 
     // Header Status Pill
     private LinearLayout llStatusPill;
@@ -62,12 +55,17 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     private TextView tvWifiSsid;
     private TextView tvStatusDesc;
 
+    // Remote Tunnel (Tailscale)
+    private SwitchCompat switchTailscale;
+    private TextView tvTailscaleStatus;
+    private Button btnTailscaleSetup;
+
     // Call Interception & Routing
     private SwitchCompat switchIntercept;
     private TextView tvInterceptStatus;
 
     // Android Telecom
-    private LinearLayout cardTelecomSection;
+    private View cardTelecomSection;
     private SwitchCompat switchTelecom;
     private SwitchCompat switchTelecomUi;
     private Button btnOpenTelecomSettings;
@@ -94,7 +92,6 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Turn screen on and display smoothly on dedicated landline phone
         getWindow().addFlags(
                 android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
                         android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD |
@@ -108,7 +105,6 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
 
         checkAndRequestPermissions();
 
-        // Start background 24/7 service
         Intent serviceIntent = new Intent(this, JioSipService.class);
         serviceIntent.setAction(JioSipService.ACTION_START);
         ContextCompat.startForegroundService(this, serviceIntent);
@@ -116,39 +112,35 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         updateAccountDisplay();
     }
 
-    private static final int REQUEST_PERMISSIONS_CODE = 101;
-
     private void checkAndRequestPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            List<String> permissions = new ArrayList<>();
-            permissions.add(Manifest.permission.RECORD_AUDIO);
-            permissions.add(Manifest.permission.READ_PHONE_STATE);
-            permissions.add(Manifest.permission.CALL_PHONE);
-            permissions.add(Manifest.permission.WRITE_CALL_LOG);
+        List<String> permissions = new ArrayList<>();
+        permissions.add(Manifest.permission.RECORD_AUDIO);
+        permissions.add(Manifest.permission.READ_PHONE_STATE);
+        permissions.add(Manifest.permission.CALL_PHONE);
+        permissions.add(Manifest.permission.WRITE_CALL_LOG);
 
-            if (Build.VERSION.SDK_INT >= 33) {
-                permissions.add("android.permission.POST_NOTIFICATIONS");
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                permissions.add("android.permission.READ_PHONE_NUMBERS");
-            }
-            if (Build.VERSION.SDK_INT <= 28) {
-                permissions.add(Manifest.permission.PROCESS_OUTGOING_CALLS);
-            }
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions.add("android.permission.POST_NOTIFICATIONS");
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            permissions.add("android.permission.READ_PHONE_NUMBERS");
+        }
+        if (Build.VERSION.SDK_INT <= 28) {
+            permissions.add(Manifest.permission.PROCESS_OUTGOING_CALLS);
+        }
 
-            List<String> permissionsToRequest = new ArrayList<>();
-            for (String perm : permissions) {
-                if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
-                    permissionsToRequest.add(perm);
-                }
+        List<String> permissionsToRequest = new ArrayList<>();
+        for (String perm : permissions) {
+            if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+                permissionsToRequest.add(perm);
             }
+        }
 
-            if (!permissionsToRequest.isEmpty()) {
-                ActivityCompat.requestPermissions(
-                        this,
-                        permissionsToRequest.toArray(new String[0]),
-                        REQUEST_PERMISSIONS_CODE);
-            }
+        if (!permissionsToRequest.isEmpty()) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    permissionsToRequest.toArray(new String[0]),
+                    REQUEST_PERMISSIONS_CODE);
         }
     }
 
@@ -176,6 +168,10 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         tvRealmInfo = findViewById(R.id.tv_realm_info);
         tvWifiSsid = findViewById(R.id.tv_wifi_ssid);
         tvStatusDesc = findViewById(R.id.tv_status_desc);
+
+        switchTailscale = findViewById(R.id.switch_tailscale);
+        tvTailscaleStatus = findViewById(R.id.tv_tailscale_status);
+        btnTailscaleSetup = findViewById(R.id.btn_tailscale_setup);
 
         switchIntercept = findViewById(R.id.switch_intercept);
         tvInterceptStatus = findViewById(R.id.tv_intercept_status);
@@ -206,8 +202,19 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     }
 
     private void setupListeners() {
-        // --- 1. Stock Dialer Interception (Enabled by default on < Android 6, disabled
-        // on Android 6+) ---
+        // --- Remote Tunnel (Phase 3 Tailscale hook) ---
+        switchTailscale.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (isChecked) {
+                switchTailscale.setChecked(false);
+                Toast.makeText(this, "Embedded Tailscale engine coming in Phase 3", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        btnTailscaleSetup.setOnClickListener(v ->
+                Toast.makeText(this, "Tailnet auth key setup will be enabled in Phase 3", Toast.LENGTH_SHORT).show()
+        );
+
+        // --- Stock Dialer Interception ---
         boolean isInterceptEnabled = AppPreferences.isCallInterceptionEnabled(this);
         switchIntercept.setChecked(isInterceptEnabled);
         updateInterceptStatusText(isInterceptEnabled);
@@ -221,54 +228,47 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
         });
 
-        // --- 2. Android Telecom Integration ---
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            // Android < 6.0: Hide the entire section of Android Telecom integration
-            cardTelecomSection.setVisibility(View.GONE);
-        } else {
-            // Android 6.0+: Keep Android Telecom section visible
-            cardTelecomSection.setVisibility(View.VISIBLE);
+        // --- Android Telecom Integration ---
+        cardTelecomSection.setVisibility(View.VISIBLE);
 
-            boolean isTelecomEnabled = AppPreferences.isTelecomEnabled(this);
-            switchTelecom.setChecked(isTelecomEnabled);
+        boolean isTelecomEnabled = AppPreferences.isTelecomEnabled(this);
+        switchTelecom.setChecked(isTelecomEnabled);
 
-            boolean isTelecomUi = AppPreferences.isUseTelecomUiEnabled(this);
-            switchTelecomUi.setChecked(isTelecomUi);
-            switchTelecomUi.setEnabled(isTelecomEnabled);
+        boolean isTelecomUi = AppPreferences.isUseTelecomUiEnabled(this);
+        switchTelecomUi.setChecked(isTelecomUi);
+        switchTelecomUi.setEnabled(isTelecomEnabled);
 
-            switchTelecom.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                AppPreferences.setTelecomEnabled(this, isChecked);
-                switchTelecomUi.setEnabled(isChecked);
-                if (isChecked) {
-                    JioTelecomManager.registerPhoneAccount(this);
-                    Toast.makeText(this, "Registered with Android Telecom", Toast.LENGTH_SHORT).show();
-                } else {
-                    JioTelecomManager.unregisterPhoneAccount(this);
-                    Toast.makeText(this, "Unregistered from Android Telecom", Toast.LENGTH_SHORT).show();
-                }
-                updateTelecomStatusText();
-            });
-
-            switchTelecomUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                AppPreferences.setUseTelecomUiEnabled(this, isChecked);
-                String msg = isChecked
-                        ? "Using Android System In-Call UI"
-                        : "Using App Custom Call Screen";
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-            });
-
-            btnOpenTelecomSettings.setOnClickListener(v -> {
-                boolean opened = JioTelecomManager.openCallingAccountsSettings(this);
-                if (!opened) {
-                    Toast.makeText(this, "Could not open Calling Accounts settings directly", Toast.LENGTH_SHORT)
-                            .show();
-                }
-            });
-
+        switchTelecom.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            AppPreferences.setTelecomEnabled(this, isChecked);
+            switchTelecomUi.setEnabled(isChecked);
+            if (isChecked) {
+                JioTelecomManager.registerPhoneAccount(this);
+                Toast.makeText(this, "Registered TailLine with Android Telecom", Toast.LENGTH_SHORT).show();
+            } else {
+                JioTelecomManager.unregisterPhoneAccount(this);
+                Toast.makeText(this, "Unregistered TailLine from Android Telecom", Toast.LENGTH_SHORT).show();
+            }
             updateTelecomStatusText();
-        }
+        });
 
-        // --- 3. Refresh Credentials / Router Sync ---
+        switchTelecomUi.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            AppPreferences.setUseTelecomUiEnabled(this, isChecked);
+            String msg = isChecked
+                    ? "Using Android System In-Call UI"
+                    : "Using TailLine Custom Call Screen";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        });
+
+        btnOpenTelecomSettings.setOnClickListener(v -> {
+            boolean opened = JioTelecomManager.openCallingAccountsSettings(this);
+            if (!opened) {
+                Toast.makeText(this, "Could not open Calling Accounts settings directly", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        updateTelecomStatusText();
+
+        // --- Refresh Credentials / Router Sync ---
         btnRefresh.setOnClickListener(v -> {
             Toast.makeText(this, "Re-discovering router & credentials...", Toast.LENGTH_SHORT).show();
             JioAccountStorage.clear(this);
@@ -277,7 +277,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
             ContextCompat.startForegroundService(this, refreshIntent);
         });
 
-        // --- 4. Companion PIN Management ---
+        // --- Companion PIN Management ---
         btnNewPin.setOnClickListener(v -> {
             String newPin = authManager.regeneratePin();
             tvGatewayPin.setText("PIN: " + newPin);
@@ -297,30 +297,29 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
 
     private void updateInterceptStatusText(boolean isEnabled) {
         if (isEnabled) {
-            tvInterceptStatus.setText("Active: Calls placed in phone dialer will route via Jio Landline");
-            tvInterceptStatus.setTextColor(getResources().getColor(R.color.call_green));
+            tvInterceptStatus.setText("Active: Calls placed in phone dialer will route via TailLine");
+            tvInterceptStatus.setTextColor(ContextCompat.getColor(this, R.color.tl_status_online_fg));
         } else {
-            tvInterceptStatus.setText("Disabled: Outgoing calls will proceed normally through cellular SIM");
-            tvInterceptStatus.setTextColor(getResources().getColor(R.color.status_amber));
+            tvInterceptStatus.setText("Disabled: Outgoing calls proceed through cellular SIM");
+            tvInterceptStatus.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
         }
     }
 
     private void updateTelecomStatusText() {
-        if (!JioTelecomManager.isSupported())
-            return;
+        if (!JioTelecomManager.isSupported()) return;
 
         boolean isRegistered = JioTelecomManager.isPhoneAccountRegistered(this);
         boolean isEnabled = JioTelecomManager.isPhoneAccountEnabled(this);
 
         if (isEnabled) {
-            tvTelecomStatus.setText("Status: Calling Account Active in Android Settings");
-            tvTelecomStatus.setTextColor(getResources().getColor(R.color.call_green));
+            tvTelecomStatus.setText("Status: TailLine Calling Account Active");
+            tvTelecomStatus.setTextColor(ContextCompat.getColor(this, R.color.tl_status_online_fg));
         } else if (isRegistered) {
-            tvTelecomStatus.setText("Status: Registered. (Tap button to enable in Settings)");
-            tvTelecomStatus.setTextColor(getResources().getColor(R.color.status_amber));
+            tvTelecomStatus.setText("Status: Registered — tap above to enable in Settings");
+            tvTelecomStatus.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
         } else {
-            tvTelecomStatus.setText("Status: Not Registered with TelecomManager");
-            tvTelecomStatus.setTextColor(getResources().getColor(R.color.text_secondary));
+            tvTelecomStatus.setText("Status: Not Registered with Android Telecom");
+            tvTelecomStatus.setTextColor(ContextCompat.getColor(this, R.color.tl_status_offline_fg));
         }
     }
 
@@ -331,7 +330,6 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         if (account != null && account.isValid()) {
             String num = account.getMsisdn();
             if (num != null && num.length() == 10) {
-                // Format: e.g. 033-XXXXXXXX or similar
                 tvPhoneNumber.setText(num.substring(0, 3) + "-" + num.substring(3));
             } else {
                 tvPhoneNumber.setText(num != null ? num : "Active Line");
@@ -344,35 +342,32 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
             tvRealmInfo.setText("Realm: Jio IMS");
         }
 
-        // Live Registration status
         if (isReg) {
-            llStatusPill.setBackgroundResource(R.drawable.bg_status_pill_green);
+            llStatusPill.setBackgroundResource(R.drawable.bg_tl_pill_green);
             ivStatusDot.setImageResource(R.drawable.ic_dot_green);
             tvStatusPill.setText("ONLINE");
-            tvStatusPill.setTextColor(getResources().getColor(R.color.call_green));
+            tvStatusPill.setTextColor(ContextCompat.getColor(this, R.color.tl_status_online_fg));
             tvStatusDesc.setText("Status: Registered (Ready for Calls)");
-            tvStatusDesc.setTextColor(getResources().getColor(R.color.call_green));
+            tvStatusDesc.setTextColor(ContextCompat.getColor(this, R.color.tl_status_online_fg));
         } else {
-            llStatusPill.setBackgroundResource(R.drawable.bg_status_pill_amber);
+            llStatusPill.setBackgroundResource(R.drawable.bg_tl_pill_amber);
             ivStatusDot.setImageResource(R.drawable.ic_dot_amber);
             tvStatusPill.setText("CONNECTING");
-            tvStatusPill.setTextColor(getResources().getColor(R.color.status_amber));
+            tvStatusPill.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
             tvStatusDesc.setText("Status: Connecting to router...");
-            tvStatusDesc.setTextColor(getResources().getColor(R.color.status_amber));
+            tvStatusDesc.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
         }
 
-        // Companion Gateway display
         if (authManager != null) {
             String ip = (sipManager != null) ? sipManager.getLocalWifiIpAddress() : "";
             if (ip == null || ip.isEmpty()) {
-                ip = "192.168.29.X";
+                ip = "192.168.31.X";
             }
             tvGatewayInfo.setText("Companion Gateway: " + ip + ":8088");
             tvGatewayPin.setText("PIN: " + authManager.getPin());
             tvDiagIp.setText("Local IP: " + ip);
         }
 
-        // Diagnostics
         if (account != null && account.getVirtualMac() != null && !account.getVirtualMac().isEmpty()) {
             tvDiagMac.setText("MAC: " + account.getVirtualMac().toUpperCase());
         }
@@ -389,47 +384,44 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         updateAccountDisplay();
     }
 
-    // --- JioRegistrationListener ---
     @Override
     public void onRegistrationProgress() {
         runOnUiThread(() -> {
-            llStatusPill.setBackgroundResource(R.drawable.bg_status_pill_amber);
+            llStatusPill.setBackgroundResource(R.drawable.bg_tl_pill_amber);
             ivStatusDot.setImageResource(R.drawable.ic_dot_amber);
             tvStatusPill.setText("CONNECTING");
-            tvStatusPill.setTextColor(getResources().getColor(R.color.status_amber));
-            tvStatusDesc.setText("Status: Connecting to Jio router...");
-            tvStatusDesc.setTextColor(getResources().getColor(R.color.status_amber));
+            tvStatusPill.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
+            tvStatusDesc.setText("Status: Connecting to router...");
+            tvStatusDesc.setTextColor(ContextCompat.getColor(this, R.color.tl_status_connecting_fg));
         });
     }
 
     @Override
     public void onRegistered() {
-        runOnUiThread(() -> {
-            updateAccountDisplay();
-        });
+        runOnUiThread(this::updateAccountDisplay);
     }
 
     @Override
     public void onRegistrationFailed(int statusCode, String reason) {
         runOnUiThread(() -> {
-            llStatusPill.setBackgroundResource(R.drawable.bg_status_pill_red);
+            llStatusPill.setBackgroundResource(R.drawable.bg_tl_pill_red);
             ivStatusDot.setImageResource(R.drawable.ic_dot_red);
             tvStatusPill.setText("OFFLINE");
-            tvStatusPill.setTextColor(getResources().getColor(R.color.call_red));
+            tvStatusPill.setTextColor(ContextCompat.getColor(this, R.color.tl_status_offline_fg));
             tvStatusDesc.setText("Status: Registration Failed (" + statusCode + ")");
-            tvStatusDesc.setTextColor(getResources().getColor(R.color.call_red));
+            tvStatusDesc.setTextColor(ContextCompat.getColor(this, R.color.tl_status_offline_fg));
         });
     }
 
     @Override
     public void onUnregistered() {
         runOnUiThread(() -> {
-            llStatusPill.setBackgroundResource(R.drawable.bg_status_pill_red);
+            llStatusPill.setBackgroundResource(R.drawable.bg_tl_pill_red);
             ivStatusDot.setImageResource(R.drawable.ic_dot_red);
             tvStatusPill.setText("DISCONNECTED");
-            tvStatusPill.setTextColor(getResources().getColor(R.color.call_red));
+            tvStatusPill.setTextColor(ContextCompat.getColor(this, R.color.tl_status_offline_fg));
             tvStatusDesc.setText("Status: Disconnected");
-            tvStatusDesc.setTextColor(getResources().getColor(R.color.call_red));
+            tvStatusDesc.setTextColor(ContextCompat.getColor(this, R.color.tl_status_offline_fg));
         });
     }
 

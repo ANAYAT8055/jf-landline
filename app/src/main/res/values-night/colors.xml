@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- TailLine M3 Semantic Status Tokens (Dark Mode) -->
+    <color name="tl_status_online_bg">#11382B</color>
+    <color name="tl_status_online_fg">#6EE7B7</color>
+    <color name="tl_status_connecting_bg">#3B2A0E</color>
+    <color name="tl_status_connecting_fg">#FCD34D</color>
+    <color name="tl_status_offline_bg">#3F151A</color>
+    <color name="tl_status_offline_fg">#FCA5A5</color>
+</resources>

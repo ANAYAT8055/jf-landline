@@ -46,7 +46,7 @@ public class JioConnectionService extends ConnectionService {
         Log.i(TAG, "onCreateIncomingConnection requested");
 
         String number = "Unknown";
-        String name = "Jio Landline";
+        String name = "TailLine";
 
         if (request != null && request.getExtras() != null) {
             Bundle extras = request.getExtras();

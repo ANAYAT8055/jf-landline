@@ -65,7 +65,7 @@ public class IncomingCallActivity extends Activity implements JioCallListener {
         remoteName = getIntent().getStringExtra("REMOTE_NAME");
 
         tvCallerNumber.setText(remoteNumber != null && !remoteNumber.isEmpty() ? remoteNumber : "Incoming Call");
-        tvCallerName.setText(remoteName != null ? remoteName : "Jio Landline");
+        tvCallerName.setText(remoteName != null ? remoteName : "TailLine");
 
         sipManager = JioSipManager.getInstance(this);
         sipManager.addCallListener(this);

@@ -75,7 +75,7 @@ public class JioSipService extends Service implements JioRegistrationListener, J
         Log.i(TAG, "Creating JioSipService");
 
         createNotificationChannel();
-        startForeground(NOTIFICATION_ID, buildNotification("Starting Jio Landline..."));
+        startForeground(NOTIFICATION_ID, buildNotification("Starting TailLine..."));
 
         initLocks();
         acquireWifiLockIfConnected();
@@ -101,7 +101,7 @@ public class JioSipService extends Service implements JioRegistrationListener, J
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        safeStartForeground(NOTIFICATION_ID, buildNotification("Starting Jio Landline..."));
+        safeStartForeground(NOTIFICATION_ID, buildNotification("Starting TailLine..."));
 
         if (intent != null) {
             String action = intent.getAction();
@@ -522,10 +522,10 @@ public class JioSipService extends Service implements JioRegistrationListener, J
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
-                    "Jio Landline Service",
+                    "TailLine Service",
                     NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Maintains background connection to JioFiber router");
+            channel.setDescription("Maintains background connection to home landline router");
             channel.setShowBadge(false);
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
@@ -543,7 +543,7 @@ public class JioSipService extends Service implements JioRegistrationListener, J
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent, pendingFlags);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("Jio Landline")
+                .setContentTitle("TailLine")
                 .setContentText(statusText)
                 .setSmallIcon(android.R.drawable.sym_action_call)
                 .setContentIntent(pendingIntent)
