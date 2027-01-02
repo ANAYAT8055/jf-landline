@@ -21,7 +21,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"gvisor.dev/gvisor/pkg/waiter"
-	"tailscale.com/client/tailscale"
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
@@ -101,7 +101,7 @@ func (e *Engine) Start(stateDir string, hostname string, authKey string) error {
 	return nil
 }
 
-func (e *Engine) watchIPNBus(ctx context.Context, lc *tailscale.LocalClient) {
+func (e *Engine) watchIPNBus(ctx context.Context, lc *local.Client) {
 	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
 	if err != nil {
 		if ctx.Err() == nil && e.cb != nil {
@@ -256,10 +256,16 @@ func (e *Engine) AttachTun(fd int32) error {
 				return
 			}
 
+			ip4, _ := srv.TailscaleIPs()
+			bindHost := ""
+			if ip4.IsValid() {
+				bindHost = ip4.String()
+			}
+
 			// Preserve PJSIP's local UDP port inside tsnet so incoming RTP matches SDP.
-			pc, lerr := srv.ListenPacket("udp4", fmt.Sprintf(":%d", srcPort))
+			pc, lerr := srv.ListenPacket("udp4", fmt.Sprintf("%s:%d", bindHost, srcPort))
 			if lerr != nil {
-				pc, lerr = srv.ListenPacket("udp4", ":0")
+				pc, lerr = srv.ListenPacket("udp4", fmt.Sprintf("%s:0", bindHost))
 				if lerr != nil {
 					log.Printf("tailline: udp listen failed for %s: %v", dstStr, lerr)
 					return
