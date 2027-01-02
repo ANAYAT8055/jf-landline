@@ -7,7 +7,9 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
 
@@ -32,6 +35,110 @@ type StateCallback interface {
 	OnAuthUrl(url string)
 	OnConnected(ip string)
 	OnError(message string)
+}
+
+var (
+	androidIfacesMu   sync.RWMutex
+	androidIfacesSpec string
+)
+
+func init() {
+	netmon.RegisterInterfaceGetter(getAndroidInterfaces)
+}
+
+func getAndroidInterfaces() ([]netmon.Interface, error) {
+	androidIfacesMu.RLock()
+	spec := androidIfacesSpec
+	androidIfacesMu.RUnlock()
+
+	var out []netmon.Interface
+	for _, entry := range strings.Split(spec, ";") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		parts := strings.Split(entry, "|")
+		if len(parts) < 5 {
+			continue
+		}
+		name := parts[0]
+		idx, _ := strconv.Atoi(parts[1])
+		mtu, _ := strconv.Atoi(parts[2])
+		flagBits, _ := strconv.Atoi(parts[3])
+		if idx <= 0 {
+			idx = len(out) + 1
+		}
+		if mtu <= 0 {
+			mtu = 1500
+		}
+
+		var flags net.Flags
+		if flagBits&1 != 0 {
+			flags |= net.FlagUp | net.FlagRunning
+		}
+		if flagBits&2 != 0 {
+			flags |= net.FlagLoopback
+		}
+		if flagBits&4 != 0 {
+			flags |= net.FlagPointToPoint
+		}
+		if flagBits&8 != 0 {
+			flags |= net.FlagMulticast | net.FlagBroadcast
+		}
+
+		addrs := make([]net.Addr, 0)
+		for _, cidr := range strings.Split(parts[4], ",") {
+			cidr = strings.TrimSpace(cidr)
+			if cidr == "" {
+				continue
+			}
+			ip, ipNet, err := net.ParseCIDR(cidr)
+			if err != nil {
+				continue
+			}
+			ipNet.IP = ip
+			addrs = append(addrs, ipNet)
+		}
+
+		out = append(out, netmon.Interface{
+			Interface: &net.Interface{
+				Index: idx,
+				MTU:   mtu,
+				Name:  name,
+				Flags: flags,
+			},
+			AltAddrs: addrs,
+		})
+	}
+
+	if len(out) > 0 {
+		return out, nil
+	}
+
+	return []netmon.Interface{
+		{
+			Interface: &net.Interface{
+				Index: 1,
+				MTU:   65536,
+				Name:  "lo",
+				Flags: net.FlagUp | net.FlagLoopback | net.FlagRunning,
+			},
+			AltAddrs: []net.Addr{
+				&net.IPNet{IP: net.IPv4(127, 0, 0, 1), Mask: net.CIDRMask(8, 32)},
+			},
+		},
+		{
+			Interface: &net.Interface{
+				Index: 2,
+				MTU:   1500,
+				Name:  "wlan0",
+				Flags: net.FlagUp | net.FlagBroadcast | net.FlagMulticast | net.FlagRunning,
+			},
+			AltAddrs: []net.Addr{
+				&net.IPNet{IP: net.IPv4(192, 0, 2, 2), Mask: net.CIDRMask(24, 32)},
+			},
+		},
+	}, nil
 }
 
 // Engine wraps an embedded tsnet node and a pure-Go gVisor TUN forwarder.
@@ -51,8 +158,34 @@ func NewEngine(cb StateCallback) *Engine {
 	return &Engine{cb: cb}
 }
 
+// SetInterfaces stores an interface snapshot collected by Android's NetworkInterface API.
+func (e *Engine) SetInterfaces(spec string) {
+	androidIfacesMu.Lock()
+	androidIfacesSpec = spec
+	androidIfacesMu.Unlock()
+}
+
+func configureAndroidEnv(stateDir string) {
+	tmpDir := filepath.Join(stateDir, "tmp")
+	logDir := filepath.Join(stateDir, "logs")
+	cacheDir := filepath.Join(stateDir, "cache")
+	_ = os.MkdirAll(tmpDir, 0700)
+	_ = os.MkdirAll(logDir, 0700)
+	_ = os.MkdirAll(cacheDir, 0700)
+
+	_ = os.Setenv("HOME", stateDir)
+	_ = os.Setenv("XDG_CONFIG_HOME", stateDir)
+	_ = os.Setenv("XDG_CACHE_HOME", cacheDir)
+	_ = os.Setenv("TMPDIR", tmpDir)
+	_ = os.Setenv("TS_LOGS_DIR", logDir)
+	if os.Getenv("SSL_CERT_DIR") == "" {
+		_ = os.Setenv("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts")
+	}
+}
+
 func (e *Engine) Start(stateDir string, hostname string) error {
 	e.Stop()
+	configureAndroidEnv(stateDir)
 
 	e.mu.Lock()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,7 +219,6 @@ func (e *Engine) Start(stateDir string, hostname string) error {
 		return err
 	}
 
-	// Accept advertised home subnet routes (192.168.31.0/24, 192.168.29.0/24).
 	if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{
 		Prefs: ipn.Prefs{
 			RouteAll: true,
@@ -261,7 +393,6 @@ func (e *Engine) AttachTun(fd int32) error {
 				bindHost = ip4.String()
 			}
 
-			// Preserve PJSIP's local UDP port inside tsnet so incoming RTP matches SDP.
 			pc, lerr := srv.ListenPacket("udp4", fmt.Sprintf("%s:%d", bindHost, srcPort))
 			if lerr != nil {
 				pc, lerr = srv.ListenPacket("udp4", fmt.Sprintf("%s:0", bindHost))
@@ -312,7 +443,6 @@ func (e *Engine) AttachTun(fd int32) error {
 	e.ipStack = s
 	e.linkEP = ep
 
-	// Read IPv4 packets from Android TUN -> gVisor stack.
 	go func() {
 		buf := make([]byte, 2048)
 		for {
@@ -331,7 +461,6 @@ func (e *Engine) AttachTun(fd int32) error {
 		}
 	}()
 
-	// Write reply packets from gVisor stack -> Android TUN.
 	go func() {
 		for {
 			pkt := ep.ReadContext(ctx)

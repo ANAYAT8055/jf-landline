@@ -20,6 +20,11 @@ import com.jio.calling.ui.MainActivity;
 import com.jio.calling.util.AppPreferences;
 
 import java.io.File;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -29,7 +34,7 @@ import tailline.Tailline;
 
 /**
  * Scoped TailLine-only Android VpnService backed by embedded Go Tailscale (tsnet).
- * Routes only TailLine's own traffic for 100.64.0.0/10 and configured home subnets.
+ * Uses browser sign-in and routes only TailLine's own traffic for 100.64.0.0/10 and home subnets.
  */
 public class TailLineVpnService extends VpnService implements StateCallback {
     private static final String TAG = "TailLineVpnService";
@@ -87,10 +92,10 @@ public class TailLineVpnService extends VpnService implements StateCallback {
         String action = intent != null ? intent.getAction() : ACTION_START;
 
         if (ACTION_STOP.equals(action)) {
-            stopTunnel(false);
+            stopTunnel(false, null);
             return START_NOT_STICKY;
         } else if (ACTION_LOGOUT.equals(action)) {
-            stopTunnel(true);
+            stopTunnel(true, null);
             return START_NOT_STICKY;
         }
 
@@ -99,10 +104,57 @@ public class TailLineVpnService extends VpnService implements StateCallback {
         return START_STICKY;
     }
 
+    private String collectAndroidInterfaces() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            Enumeration<NetworkInterface> nis = NetworkInterface.getNetworkInterfaces();
+            int fallbackIdx = 1;
+            while (nis != null && nis.hasMoreElements()) {
+                NetworkInterface ni = nis.nextElement();
+                if (!ni.isUp()) continue;
+                List<InterfaceAddress> addrs = ni.getInterfaceAddresses();
+                if (addrs == null || addrs.isEmpty()) continue;
+
+                StringBuilder addrSb = new StringBuilder();
+                for (InterfaceAddress ia : addrs) {
+                    InetAddress addr = ia.getAddress();
+                    if (addr == null) continue;
+                    String ip = addr.getHostAddress();
+                    if (ip == null) continue;
+                    int pct = ip.indexOf('%');
+                    if (pct > 0) ip = ip.substring(0, pct);
+                    if (addrSb.length() > 0) addrSb.append(",");
+                    addrSb.append(ip).append("/").append(ia.getNetworkPrefixLength());
+                }
+                if (addrSb.length() == 0) continue;
+
+                int flags = 1;
+                if (ni.isLoopback()) flags |= 2;
+                if (ni.isPointToPoint()) flags |= 4;
+                if (ni.supportsMulticast()) flags |= 8;
+
+                int mtu = ni.getMTU() > 0 ? ni.getMTU() : 1500;
+                int ifIdx = ni.getIndex() > 0 ? ni.getIndex() : fallbackIdx;
+                fallbackIdx++;
+
+                if (sb.length() > 0) sb.append(";");
+                sb.append(ni.getName()).append("|")
+                        .append(ifIdx).append("|")
+                        .append(mtu).append("|")
+                        .append(flags).append("|")
+                        .append(addrSb);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "collectAndroidInterfaces warning: " + e.getMessage());
+        }
+        return sb.toString();
+    }
+
     private void startTunnel() {
         executor.execute(() -> {
             try {
                 running = true;
+                currentAuthUrl = "";
                 AppPreferences.setTailscaleEnabled(this, true);
                 broadcastStatus("Starting", "Booting embedded Tailscale...", "", "");
 
@@ -112,22 +164,21 @@ public class TailLineVpnService extends VpnService implements StateCallback {
                 }
 
                 String hostname = AppPreferences.getTailscaleHostname(this);
-                String authKey = AppPreferences.getTailscaleAuthKey(this);
 
                 if (engine != null) {
                     engine.stop();
                 }
                 engine = Tailline.newEngine(this);
-                engine.start(stateDir.getAbsolutePath(), hostname, authKey);
+                engine.setInterfaces(collectAndroidInterfaces());
+                engine.start(stateDir.getAbsolutePath(), hostname);
             } catch (Exception e) {
                 Log.e(TAG, "Failed to start Tailscale engine", e);
-                onError("Start failed: " + e.getMessage());
-                stopTunnel(false);
+                stopTunnel(false, "Error: " + e.getMessage());
             }
         });
     }
 
-    private void stopTunnel(boolean logout) {
+    private void stopTunnel(boolean logout, String customStatus) {
         executor.execute(() -> {
             try {
                 if (engine != null) {
@@ -147,9 +198,18 @@ public class TailLineVpnService extends VpnService implements StateCallback {
             currentIp = "";
             currentAuthUrl = "";
             AppPreferences.setTailscaleEnabled(this, false);
-            broadcastStatus("Stopped",
-                    logout ? "Logged out of Tailnet" : "Scoped TailLine-only VPN • Disconnected",
-                    "", "");
+
+            String detail;
+            String state;
+            if (customStatus != null && !customStatus.isEmpty()) {
+                state = "Error";
+                detail = customStatus;
+            } else {
+                state = "Stopped";
+                detail = logout ? "Logged out of Tailnet" : "Scoped TailLine-only VPN • Disconnected";
+            }
+
+            broadcastStatus(state, detail, "", "");
             notifySipService();
             stopForeground(true);
             stopSelf();
@@ -169,7 +229,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
         Log.i(TAG, "Tailscale login URL received");
         currentAuthUrl = url != null ? url : "";
         updateNotification("Sign in required — open TailLine to authenticate");
-        broadcastStatus("NeedsLogin", "Sign in via browser to connect", "", url);
+        broadcastStatus("NeedsLogin", "Sign in via browser to connect", "", currentAuthUrl);
     }
 
     @Override
@@ -198,7 +258,6 @@ public class TailLineVpnService extends VpnService implements StateCallback {
                     }
                 }
 
-                // Scope VPN strictly to TailLine so banking/other apps stay on mobile data.
                 try {
                     builder.addAllowedApplication(getPackageName());
                 } catch (Exception appErr) {
@@ -207,8 +266,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
 
                 ParcelFileDescriptor pfd = builder.establish();
                 if (pfd == null) {
-                    onError("VPN permission revoked or blocked by another VPN");
-                    stopTunnel(false);
+                    stopTunnel(false, "VPN blocked: disconnect other VPN apps first");
                     return;
                 }
 
@@ -217,7 +275,6 @@ public class TailLineVpnService extends VpnService implements StateCallback {
                     return;
                 }
 
-                // Hand detached fd ownership to Go's gVisor TUN forwarder.
                 int tunFd = pfd.detachFd();
                 engine.attachTun(tunFd);
 
@@ -229,8 +286,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
                 notifySipService();
             } catch (Exception e) {
                 Log.e(TAG, "Failed to establish scoped TUN", e);
-                onError("TUN error: " + e.getMessage());
-                stopTunnel(false);
+                stopTunnel(false, "TUN error: " + e.getMessage());
             }
         });
     }
@@ -332,7 +388,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
     @Override
     public void onRevoke() {
         Log.w(TAG, "VPN permission revoked by system/user");
-        stopTunnel(false);
+        stopTunnel(false, "VPN permission revoked");
         super.onRevoke();
     }
 
