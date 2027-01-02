@@ -12,7 +12,6 @@ import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.util.Log;
 import android.view.View;
 import android.widget.Button;
@@ -69,6 +68,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     private TextView tvTailscaleStatus;
     private Button btnTailscaleSetup;
     private boolean updatingTailscaleSwitch = false;
+    private String lastOpenedAuthUrl = "";
     private BroadcastReceiver vpnStatusReceiver;
 
     // Call Interception & Routing
@@ -226,7 +226,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     }
 
     private void setupListeners() {
-        // --- Embedded Tailscale Tunnel ---
+        // --- Embedded Tailscale Tunnel (Browser Login) ---
         switchTailscale.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (updatingTailscaleSwitch) return;
             if (isChecked) {
@@ -241,7 +241,14 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
             }
         });
 
-        btnTailscaleSetup.setOnClickListener(v -> showTailscaleSetupDialog());
+        btnTailscaleSetup.setOnClickListener(v -> {
+            String pendingUrl = TailLineVpnService.getCurrentAuthUrl();
+            if (pendingUrl != null && !pendingUrl.isEmpty()) {
+                openAuthUrl(pendingUrl);
+            } else {
+                showTailscaleSetupDialog();
+            }
+        });
 
         // --- Stock Dialer Interception ---
         boolean isInterceptEnabled = AppPreferences.isCallInterceptionEnabled(this);
@@ -330,12 +337,6 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(pad, pad / 2, pad, 0);
 
-        EditText etAuthKey = new EditText(this);
-        etAuthKey.setHint("Auth Key (tskey-auth-... or leave blank for browser login)");
-        etAuthKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        etAuthKey.setText(AppPreferences.getTailscaleAuthKey(this));
-        container.addView(etAuthKey);
-
         EditText etSubnets = new EditText(this);
         etSubnets.setHint("Home Subnets (e.g. 192.168.31.0/24,192.168.29.0/24)");
         etSubnets.setText(AppPreferences.getTailscaleSubnets(this));
@@ -347,27 +348,38 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         container.addView(etHostname);
 
         new MaterialAlertDialogBuilder(this)
-                .setTitle("Tailscale Tunnel Config")
+                .setTitle("Tailnet Settings")
+                .setMessage("Sign in happens automatically in your browser when you turn the tunnel on.")
                 .setView(container)
                 .setPositiveButton("Save", (dialog, which) -> {
-                    AppPreferences.setTailscaleAuthKey(this, etAuthKey.getText().toString());
                     AppPreferences.setTailscaleSubnets(this, etSubnets.getText().toString());
                     AppPreferences.setTailscaleHostname(this, etHostname.getText().toString());
-                    Toast.makeText(this, "Tailscale settings saved", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Tailnet settings saved", Toast.LENGTH_SHORT).show();
                     if (TailLineVpnService.isRunning()) {
                         startTailLineVpn();
                     }
                 })
-                .setNeutralButton("Reset / Logout", (dialog, which) -> {
-                    AppPreferences.setTailscaleAuthKey(this, "");
+                .setNeutralButton("Sign Out", (dialog, which) -> {
+                    lastOpenedAuthUrl = "";
                     stopTailLineVpn(true);
-                    Toast.makeText(this, "Tailscale state cleared", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Signed out of Tailnet", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
+    private void openAuthUrl(String url) {
+        try {
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            startActivity(browser);
+        } catch (Exception e) {
+            Log.w(TAG, "Could not open Tailscale login URL: " + e.getMessage());
+            Toast.makeText(this, "Could not open browser for sign-in", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void startTailLineVpn() {
+        lastOpenedAuthUrl = "";
         Intent intent = new Intent(this, TailLineVpnService.class);
         intent.setAction(TailLineVpnService.ACTION_START);
         ContextCompat.startForegroundService(this, intent);
@@ -376,10 +388,12 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     }
 
     private void stopTailLineVpn(boolean logout) {
+        lastOpenedAuthUrl = "";
         Intent intent = new Intent(this, TailLineVpnService.class);
         intent.setAction(logout ? TailLineVpnService.ACTION_LOGOUT : TailLineVpnService.ACTION_STOP);
         startService(intent);
         setTailscaleSwitchSilently(false);
+        btnTailscaleSetup.setText("Tailnet Settings");
     }
 
     private void setTailscaleSwitchSilently(boolean checked) {
@@ -391,6 +405,12 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
     private void syncTailscaleUi() {
         setTailscaleSwitchSilently(TailLineVpnService.isRunning());
         tvTailscaleStatus.setText(TailLineVpnService.getCurrentDetail());
+        String pendingUrl = TailLineVpnService.getCurrentAuthUrl();
+        btnTailscaleSetup.setText(
+                (pendingUrl != null && !pendingUrl.isEmpty())
+                        ? "Open Browser Sign-In"
+                        : "Tailnet Settings"
+        );
     }
 
     private void registerVpnStatusReceiver() {
@@ -405,13 +425,17 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
                 if (detail != null && !detail.isEmpty()) {
                     tvTailscaleStatus.setText(detail);
                 }
-                if (authUrl != null && !authUrl.isEmpty()) {
-                    try {
-                        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl));
-                        startActivity(browser);
-                    } catch (Exception e) {
-                        Log.w(TAG, "Could not open Tailscale login URL: " + e.getMessage());
-                    }
+
+                String pendingUrl = TailLineVpnService.getCurrentAuthUrl();
+                btnTailscaleSetup.setText(
+                        (pendingUrl != null && !pendingUrl.isEmpty())
+                                ? "Open Browser Sign-In"
+                                : "Tailnet Settings"
+                );
+
+                if (authUrl != null && !authUrl.isEmpty() && !authUrl.equals(lastOpenedAuthUrl)) {
+                    lastOpenedAuthUrl = authUrl;
+                    openAuthUrl(authUrl);
                 }
             }
         };

@@ -51,6 +51,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
     private static volatile String currentState = "Stopped";
     private static volatile String currentDetail = "Scoped TailLine-only VPN • Routes 192.168.31.0/24";
     private static volatile String currentIp = "";
+    private static volatile String currentAuthUrl = "";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private Engine engine;
@@ -69,6 +70,10 @@ public class TailLineVpnService extends VpnService implements StateCallback {
 
     public static String getCurrentIp() {
         return currentIp;
+    }
+
+    public static String getCurrentAuthUrl() {
+        return currentAuthUrl;
     }
 
     @Override
@@ -140,6 +145,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
 
             running = false;
             currentIp = "";
+            currentAuthUrl = "";
             AppPreferences.setTailscaleEnabled(this, false);
             broadcastStatus("Stopped",
                     logout ? "Logged out of Tailnet" : "Scoped TailLine-only VPN • Disconnected",
@@ -161,6 +167,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
     @Override
     public void onAuthUrl(String url) {
         Log.i(TAG, "Tailscale login URL received");
+        currentAuthUrl = url != null ? url : "";
         updateNotification("Sign in required — open TailLine to authenticate");
         broadcastStatus("NeedsLogin", "Sign in via browser to connect", "", url);
     }
@@ -215,6 +222,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
                 engine.attachTun(tunFd);
 
                 currentIp = ip;
+                currentAuthUrl = "";
                 String detail = "Connected (" + ip + ") • " + subnetsRaw;
                 updateNotification(detail);
                 broadcastStatus("Connected", detail, ip, "");

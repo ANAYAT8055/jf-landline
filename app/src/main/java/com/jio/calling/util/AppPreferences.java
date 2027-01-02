@@ -16,8 +16,7 @@ public class AppPreferences {
     private static final String KEY_EXCLUDE_EMERGENCY = "exclude_emergency_numbers";
     private static final String KEY_TARGET_WIFI_SSID = "target_wifi_ssid";
 
-    // Embedded Tailscale preferences
-    private static final String KEY_TS_AUTH_KEY = "tailscale_auth_key";
+    // Embedded Tailscale preferences (browser sign-in only)
     private static final String KEY_TS_SUBNETS = "tailscale_subnets";
     private static final String KEY_TS_HOSTNAME = "tailscale_hostname";
     private static final String KEY_TS_ENABLED = "tailscale_enabled";
@@ -71,14 +70,6 @@ public class AppPreferences {
 
     public static void setTargetWifiSsid(Context context, String ssid) {
         getPrefs(context).edit().putString(KEY_TARGET_WIFI_SSID, ssid != null ? ssid : "").apply();
-    }
-
-    public static String getTailscaleAuthKey(Context context) {
-        return getPrefs(context).getString(KEY_TS_AUTH_KEY, "");
-    }
-
-    public static void setTailscaleAuthKey(Context context, String key) {
-        getPrefs(context).edit().putString(KEY_TS_AUTH_KEY, key != null ? key.trim() : "").apply();
     }
 
     public static String getTailscaleSubnets(Context context) {

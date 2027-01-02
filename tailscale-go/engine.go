@@ -51,7 +51,7 @@ func NewEngine(cb StateCallback) *Engine {
 	return &Engine{cb: cb}
 }
 
-func (e *Engine) Start(stateDir string, hostname string, authKey string) error {
+func (e *Engine) Start(stateDir string, hostname string) error {
 	e.Stop()
 
 	e.mu.Lock()
@@ -66,7 +66,6 @@ func (e *Engine) Start(stateDir string, hostname string, authKey string) error {
 	srv := &tsnet.Server{
 		Dir:      stateDir,
 		Hostname: hostname,
-		AuthKey:  authKey,
 		Logf:     log.Printf,
 	}
 	e.srv = srv
@@ -126,7 +125,7 @@ func (e *Engine) watchIPNBus(ctx context.Context, lc *local.Client) {
 		if n.BrowseToURL != nil && *n.BrowseToURL != "" && *n.BrowseToURL != lastAuthURL {
 			lastAuthURL = *n.BrowseToURL
 			if e.cb != nil {
-				e.cb.OnStateChanged("NeedsLogin", "Sign in via browser or configure Auth Key")
+				e.cb.OnStateChanged("NeedsLogin", "Sign in via browser to connect")
 				e.cb.OnAuthUrl(lastAuthURL)
 			}
 		}
