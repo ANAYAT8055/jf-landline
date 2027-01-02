@@ -44,6 +44,7 @@ public class TailLineVpnService extends VpnService implements StateCallback {
     public static final String ACTION_START = "com.anayat.tailline.vpn.START";
     public static final String ACTION_STOP = "com.anayat.tailline.vpn.STOP";
     public static final String ACTION_LOGOUT = "com.anayat.tailline.vpn.LOGOUT";
+    public static final String EXTRA_FORCE_RESTART = "extra_force_restart";
 
     public static final String ACTION_VPN_STATUS = "com.anayat.tailline.vpn.STATUS";
     public static final String EXTRA_RUNNING = "extra_running";
@@ -97,6 +98,15 @@ public class TailLineVpnService extends VpnService implements StateCallback {
         } else if (ACTION_LOGOUT.equals(action)) {
             stopTunnel(true, null);
             return START_NOT_STICKY;
+        }
+
+        boolean forceRestart = intent != null && intent.getBooleanExtra(EXTRA_FORCE_RESTART, false);
+        if (running && engine != null && !forceRestart) {
+            Log.i(TAG, "Tailscale tunnel already active; keeping existing session");
+            if (!currentIp.isEmpty()) {
+                notifySipService();
+            }
+            return START_STICKY;
         }
 
         startForegroundTunnel("Connecting Tailscale tunnel...");

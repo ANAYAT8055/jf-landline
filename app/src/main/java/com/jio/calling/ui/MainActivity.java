@@ -116,9 +116,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         registerVpnStatusReceiver();
         checkAndRequestPermissions();
 
-        Intent serviceIntent = new Intent(this, JioSipService.class);
-        serviceIntent.setAction(JioSipService.ACTION_START);
-        ContextCompat.startForegroundService(this, serviceIntent);
+        startServicesInOrder();
 
         updateAccountDisplay();
         syncTailscaleUi();
@@ -172,10 +170,12 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_VPN_PERMISSION) {
             if (resultCode == RESULT_OK) {
-                startTailLineVpn();
+                startTailLineVpn(false);
             } else {
+                AppPreferences.setTailscaleEnabled(this, false);
                 setTailscaleSwitchSilently(false);
-                Toast.makeText(this, "VPN permission denied", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "VPN permission denied — starting local landline only", Toast.LENGTH_SHORT).show();
+                startSipService();
             }
         }
     }
@@ -234,7 +234,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
                 if (vpnIntent != null) {
                     startActivityForResult(vpnIntent, REQUEST_VPN_PERMISSION);
                 } else {
-                    startTailLineVpn();
+                    startTailLineVpn(false);
                 }
             } else {
                 stopTailLineVpn(false);
@@ -356,7 +356,7 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
                     AppPreferences.setTailscaleHostname(this, etHostname.getText().toString());
                     Toast.makeText(this, "Tailnet settings saved", Toast.LENGTH_SHORT).show();
                     if (TailLineVpnService.isRunning()) {
-                        startTailLineVpn();
+                        startTailLineVpn(true);
                     }
                 })
                 .setNeutralButton("Sign Out", (dialog, which) -> {
@@ -378,10 +378,36 @@ public class MainActivity extends AppCompatActivity implements JioRegistrationLi
         }
     }
 
-    private void startTailLineVpn() {
+    private void startServicesInOrder() {
+        if (AppPreferences.isTailscaleEnabled(this)) {
+            if (TailLineVpnService.isRunning()) {
+                if (!TailLineVpnService.getCurrentIp().isEmpty()) {
+                    startSipService();
+                }
+            } else {
+                Intent vpnIntent = VpnService.prepare(this);
+                if (vpnIntent != null) {
+                    startActivityForResult(vpnIntent, REQUEST_VPN_PERMISSION);
+                } else {
+                    startTailLineVpn(false);
+                }
+            }
+        } else {
+            startSipService();
+        }
+    }
+
+    private void startSipService() {
+        Intent serviceIntent = new Intent(this, JioSipService.class);
+        serviceIntent.setAction(JioSipService.ACTION_START);
+        ContextCompat.startForegroundService(this, serviceIntent);
+    }
+
+    private void startTailLineVpn(boolean forceRestart) {
         lastOpenedAuthUrl = "";
         Intent intent = new Intent(this, TailLineVpnService.class);
         intent.setAction(TailLineVpnService.ACTION_START);
+        intent.putExtra(TailLineVpnService.EXTRA_FORCE_RESTART, forceRestart);
         ContextCompat.startForegroundService(this, intent);
         setTailscaleSwitchSilently(true);
         tvTailscaleStatus.setText("Connecting to Tailnet...");

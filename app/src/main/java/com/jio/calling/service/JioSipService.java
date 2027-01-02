@@ -577,7 +577,13 @@ public class JioSipService extends Service implements JioRegistrationListener, J
                 startForeground(id, notification, type);
                 return;
             } catch (Exception e) {
-                Log.w(TAG, "Could not startForeground with types: " + e.getMessage());
+                Log.w(TAG, "Could not startForeground with full types, retrying PHONE_CALL only: " + e.getMessage());
+                try {
+                    startForeground(id, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL);
+                    return;
+                } catch (Exception e2) {
+                    Log.w(TAG, "Could not startForeground with PHONE_CALL type: " + e2.getMessage());
+                }
             }
         }
         startForeground(id, notification);
