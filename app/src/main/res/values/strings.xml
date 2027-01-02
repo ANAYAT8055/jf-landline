@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Jio Landline</string>
-    <string name="title_main">JioFiber Calling</string>
+    <string name="app_name">TailLine</string>
+    <string name="title_main">TailLine</string>
     <string name="call">Call</string>
     <string name="end_call">End Call</string>
     <string name="mute">Mute</string>
@@ -10,4 +10,3 @@
     <string name="answer">Answer</string>
     <string name="decline">Decline</string>
 </resources>
-
